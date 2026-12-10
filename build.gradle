@@ -74,11 +74,11 @@ components.java {
 
 repositories {
     mavenCentral()
-    // maven { url = "https://repository.apache.org/content/groups/staging/" }
+    maven { url = "https://repository.apache.org/content/groups/staging/" }
 }
 
 ext {
-    poiVersion = '6.0.0'
+    poiVersion = '6.0.1'
     poiSharedStringsVersion = '3.0.0'
     slf4jVersion = '2.0.20'
 }
