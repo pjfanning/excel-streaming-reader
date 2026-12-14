@@ -74,7 +74,7 @@ components.java {
 
 repositories {
     mavenCentral()
-    maven { url = "https://repository.apache.org/content/groups/staging/" }
+    // maven { url = "https://repository.apache.org/content/groups/staging/" }
 }
 
 ext {
