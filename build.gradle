@@ -78,7 +78,7 @@ repositories {
 }
 
 ext {
-    poiVersion = '6.0.0'
+    poiVersion = '6.0.1'
     poiSharedStringsVersion = '3.0.0'
     slf4jVersion = '2.0.20'
 }
