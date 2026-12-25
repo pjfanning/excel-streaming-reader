@@ -42,6 +42,7 @@ import static com.github.pjfanning.xlsx.impl.NumberUtil.parseInt;
 
 class StreamingRowIterator implements CloseableIterator<Row> {
   private static final Logger LOG = LoggerFactory.getLogger(StreamingRowIterator.class);
+  private static final int MAX_COLUMN_INDEX = SpreadsheetVersion.EXCEL2007.getLastColumnIndex();
   private static final QName QNAME_HIDDEN = QName.valueOf("hidden");
   private static final QName QNAME_HT = QName.valueOf("ht");
   private static final QName QNAME_MAX = QName.valueOf("max");
@@ -242,6 +243,13 @@ class StreamingRowIterator implements CloseableIterator<Row> {
             try {
               int min = parseInt(minAttr.getValue()) - 1;
               int max = parseInt(maxAttr.getValue()) - 1;
+              if (min < 0 || max > MAX_COLUMN_INDEX) {
+                //the xlsx format does not allow columns outside this range
+                LOG.warn("Truncating col element range (min {}, max {}) to the columns supported by xlsx",
+                        minAttr.getValue(), maxAttr.getValue());
+                min = Math.max(min, 0);
+                max = Math.min(max, MAX_COLUMN_INDEX);
+              }
               for (int columnIndex = min; columnIndex <= max; columnIndex++) {
                 if (isHidden) hiddenColumns.add(columnIndex);
                 if (width >= 0) columnWidths.put(columnIndex, width);
