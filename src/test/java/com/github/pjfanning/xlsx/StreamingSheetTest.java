@@ -2,6 +2,7 @@ package com.github.pjfanning.xlsx;
 
 import com.github.pjfanning.xlsx.exceptions.MissingSheetException;
 import com.github.pjfanning.xlsx.impl.XlsxHyperlink;
+import org.apache.commons.io.IOUtils;
 import org.apache.commons.io.output.UnsynchronizedByteArrayOutputStream;
 import org.apache.poi.common.usermodel.HyperlinkType;
 import org.apache.poi.ss.SpreadsheetVersion;
@@ -19,12 +20,17 @@ import org.openxmlformats.schemas.spreadsheetml.x2006.main.CTCols;
 import org.junit.BeforeClass;
 import org.junit.Test;
 
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
 import java.util.NoSuchElementException;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipInputStream;
+import java.util.zip.ZipOutputStream;
 
 import static com.github.pjfanning.xlsx.TestUtils.getInputStream;
 import static com.github.pjfanning.xlsx.TestUtils.nextRow;
@@ -232,6 +238,88 @@ public class StreamingSheetTest {
         assertTrue(sheet.isColumnHidden(lastColumnIndex));
         assertFalse(sheet.isColumnHidden(lastColumnIndex + 1));
       }
+    }
+  }
+
+  // A row with an r attribute that is not a valid row number used to cause a NumberFormatException
+  // (or a negative row number). Such a row is now treated as following on from the previous row.
+  @Test
+  public void testRowWithInvalidRowNumber() throws Exception {
+    for (String badRowNum : new String[]{"abc", "0", "-5", ""}) {
+      byte[] xlsx = replaceInSheetXml(createThreeRowWorkbook(), "<row r=\"2\"", "<row r=\"" + badRowNum + "\"");
+      try (Workbook wb = StreamingReader.builder().open(new ByteArrayInputStream(xlsx))) {
+        Iterator<Row> rowIterator = wb.getSheetAt(0).rowIterator();
+        Row row0 = nextRow(rowIterator);
+        assertEquals(0, row0.getRowNum());
+        assertEquals("r0", row0.getCell(0).getStringCellValue());
+        Row row1 = nextRow(rowIterator);
+        assertEquals("row number when r=[" + badRowNum + "]", 1, row1.getRowNum());
+        assertEquals("r1", row1.getCell(0).getStringCellValue());
+        Row row2 = nextRow(rowIterator);
+        assertEquals(2, row2.getRowNum());
+        assertEquals("r2", row2.getCell(0).getStringCellValue());
+        assertFalse(rowIterator.hasNext());
+      }
+    }
+  }
+
+  // A dimension element with a ref that does not start with a valid column should not stop the
+  // sheet from being read or affect the column numbers of the cells.
+  @Test
+  public void testDimensionWithInvalidRef() throws Exception {
+    for (String badRef : new String[]{"1:3", ":", "$A$1:$A$3", "ZZZZZZZZZZZZ1:A3", "\u00e91:A3"}) {
+      byte[] xlsx = replaceInSheetXml(createThreeRowWorkbook(), "<dimension ref=\"A1:A3\"", "<dimension ref=\"" + badRef + "\"");
+      //remove the cell references so that the column numbers are derived from the dimension
+      xlsx = replaceInSheetXml(xlsx, "<c r=\"A2\"", "<c");
+      try (Workbook wb = StreamingReader.builder().open(new ByteArrayInputStream(xlsx))) {
+        int rowCount = 0;
+        for (Row row : wb.getSheetAt(0)) {
+          assertEquals("first cell num when ref=[" + badRef + "]", 0, row.getFirstCellNum());
+          assertEquals("r" + rowCount, row.getCell(0).getStringCellValue());
+          rowCount++;
+        }
+        assertEquals(3, rowCount);
+      }
+    }
+  }
+
+  private static byte[] createThreeRowWorkbook() throws IOException {
+    try (
+            XSSFWorkbook xssfWorkbook = new XSSFWorkbook();
+            UnsynchronizedByteArrayOutputStream bos = UnsynchronizedByteArrayOutputStream.builder().get()
+    ) {
+      XSSFSheet xssfSheet = xssfWorkbook.createSheet("s1");
+      for (int i = 0; i < 3; i++) {
+        xssfSheet.createRow(i).createCell(0).setCellValue("r" + i);
+      }
+      xssfWorkbook.write(bos);
+      return bos.toByteArray();
+    }
+  }
+
+  // rewrites the xlsx, replacing some text in the XML of the first sheet (the text must be present)
+  private static byte[] replaceInSheetXml(byte[] xlsx, String target, String replacement) throws IOException {
+    boolean replaced = false;
+    try (
+            ZipInputStream zis = new ZipInputStream(new ByteArrayInputStream(xlsx));
+            UnsynchronizedByteArrayOutputStream bos = UnsynchronizedByteArrayOutputStream.builder().get()
+    ) {
+      try (ZipOutputStream zos = new ZipOutputStream(bos)) {
+        ZipEntry entry;
+        while ((entry = zis.getNextEntry()) != null) {
+          byte[] data = IOUtils.toByteArray(zis);
+          if (entry.getName().equals("xl/worksheets/sheet1.xml")) {
+            String xml = new String(data, StandardCharsets.UTF_8);
+            replaced = xml.contains(target);
+            data = xml.replace(target, replacement).getBytes(StandardCharsets.UTF_8);
+          }
+          zos.putNextEntry(new ZipEntry(entry.getName()));
+          zos.write(data);
+          zos.closeEntry();
+        }
+      }
+      assertTrue("sheet XML should contain " + target, replaced);
+      return bos.toByteArray();
     }
   }
 
