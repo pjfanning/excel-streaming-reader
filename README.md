@@ -25,6 +25,10 @@ This implementation has some extra features
 * This library uses that event API internally and exposes it through the familiar `Workbook`/`Sheet`/`Row`/`Cell` interfaces, so you can just iterate over rows.
 * Trade-offs: it is read-only, forward-only, and only a subset of the POI methods are supported (see [Supported Methods](#supported-methods)).
 
+## Security
+
+**This library should not be used to read files from untrusted sources.** It is built on Apache POI and the [Apache POI Security guidance](https://poi.apache.org/security.html) applies to it too. If there is any risk that the files you read are not trustworthy, do the parsing in a sandboxed environment (for example, a separate process or container with limits on memory, CPU and run time). See [SECURITY.md](SECURITY.md) for more details, including how to report a security issue.
+
 ## Used By
 * [Apache Drill](https://drill.apache.org/)
 * [Apache Linkis](https://linkis.apache.org/)
