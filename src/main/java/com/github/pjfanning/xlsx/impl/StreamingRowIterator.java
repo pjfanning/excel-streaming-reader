@@ -157,6 +157,16 @@ class StreamingRowIterator implements CloseableIterator<Row> {
     }
   }
 
+  private static boolean isAsciiLetters(String s) {
+    for (int i = 0; i < s.length(); i++) {
+      final char c = s.charAt(i);
+      if (!((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z'))) {
+        return false;
+      }
+    }
+    return !s.isEmpty();
+  }
+
   /**
    * Read through a number of rows equal to the rowCacheSize field or until there is no more data to read
    *
@@ -192,8 +202,17 @@ class StreamingRowIterator implements CloseableIterator<Row> {
         Attribute rowNumAttr = startElement.getAttributeByName(QNAME_R);
         int rowIndex = currentRowNum;
         if (rowNumAttr != null) {
-          rowIndex = parseInt(rowNumAttr.getValue()) - 1;
-          currentRowNum = rowIndex;
+          try {
+            final int parsedRowIndex = parseInt(rowNumAttr.getValue()) - 1;
+            if (parsedRowIndex < 0) {
+              LOG.warn("Ignoring invalid row number {}, assuming row {}", rowNumAttr.getValue(), currentRowNum + 1);
+            } else {
+              rowIndex = parsedRowIndex;
+              currentRowNum = rowIndex;
+            }
+          } catch (NumberFormatException nfe) {
+            LOG.warn("Ignoring invalid row number {}, assuming row {}", rowNumAttr.getValue(), currentRowNum + 1);
+          }
         }
         Attribute isHiddenAttr = startElement.getAttributeByName(QNAME_HIDDEN);
         Attribute htAttr = startElement.getAttributeByName(QNAME_HT);
@@ -317,7 +336,13 @@ class StreamingRowIterator implements CloseableIterator<Row> {
           }
           for (int i = 0; i < ref.length(); i++) {
             if (!Character.isAlphabetic(ref.charAt(i))) {
-              firstColNum = CellReference.convertColStringToIndex(ref.substring(0, i));
+              final String colStr = ref.substring(0, i);
+              final int parsedColNum = isAsciiLetters(colStr) ? parseColumn(colStr) : -1;
+              if (parsedColNum < 0 || parsedColNum > SpreadsheetVersion.EXCEL2007.getLastColumnIndex()) {
+                LOG.warn("Ignoring invalid first column in dimension ref {}", ref);
+              } else {
+                firstColNum = parsedColNum;
+              }
               break;
             }
           }
