@@ -4,6 +4,7 @@ import com.github.pjfanning.xlsx.exceptions.MissingSheetException;
 import com.github.pjfanning.xlsx.impl.XlsxHyperlink;
 import org.apache.commons.io.output.UnsynchronizedByteArrayOutputStream;
 import org.apache.poi.common.usermodel.HyperlinkType;
+import org.apache.poi.ss.SpreadsheetVersion;
 import org.apache.poi.ss.usermodel.*;
 import org.apache.poi.ss.util.CellAddress;
 import org.apache.poi.ss.util.CellRangeAddress;
@@ -13,6 +14,8 @@ import org.apache.poi.xssf.usermodel.XSSFHyperlink;
 import org.apache.poi.xssf.usermodel.XSSFSheet;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 import org.junit.AfterClass;
+import org.openxmlformats.schemas.spreadsheetml.x2006.main.CTCol;
+import org.openxmlformats.schemas.spreadsheetml.x2006.main.CTCols;
 import org.junit.BeforeClass;
 import org.junit.Test;
 
@@ -188,6 +191,47 @@ public class StreamingSheetTest {
       assertEquals(0, sheet.getColumnWidth(2));
       assertFalse(sheet.isColumnHidden(0));
       assertTrue(sheet.isColumnHidden(2));
+    }
+  }
+
+  // A <col> element whose range goes beyond the columns that xlsx supports should only be
+  // applied to the columns that can exist.
+  @Test(timeout = 30000)
+  public void testColWithOversizedRangeIsTruncated() throws Exception {
+    try (
+            XSSFWorkbook xssfWorkbook = new XSSFWorkbook();
+            UnsynchronizedByteArrayOutputStream bos = UnsynchronizedByteArrayOutputStream.builder().get()
+    ) {
+      XSSFSheet xssfSheet = xssfWorkbook.createSheet("s1");
+      xssfSheet.createRow(0).createCell(0).setCellValue("a");
+      CTCols cols = xssfSheet.getCTWorksheet().addNewCols();
+      CTCol hiddenCol = cols.addNewCol();
+      hiddenCol.setMin(2);
+      hiddenCol.setMax(2_000_000_000L);
+      hiddenCol.setHidden(true);
+      hiddenCol.setWidth(8);
+      CTCol zeroMinCol = cols.addNewCol();
+      zeroMinCol.setMin(0);
+      zeroMinCol.setMax(1);
+      zeroMinCol.setWidth(20);
+      zeroMinCol.setCustomWidth(true);
+      xssfWorkbook.write(bos);
+      try (Workbook wb = StreamingReader.builder().open(bos.toInputStream())) {
+        Sheet sheet = wb.getSheetAt(0);
+        int rowCount = 0;
+        for (Row row : sheet) {
+          assertNotNull(row);
+          rowCount++;
+        }
+        assertEquals(1, rowCount);
+        int lastColumnIndex = SpreadsheetVersion.EXCEL2007.getLastColumnIndex();
+        assertEquals(5120, sheet.getColumnWidth(0));
+        assertFalse(sheet.isColumnHidden(0));
+        assertTrue(sheet.isColumnHidden(1));
+        assertEquals(2048, sheet.getColumnWidth(lastColumnIndex));
+        assertTrue(sheet.isColumnHidden(lastColumnIndex));
+        assertFalse(sheet.isColumnHidden(lastColumnIndex + 1));
+      }
     }
   }
 
