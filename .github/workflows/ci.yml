@@ -4,7 +4,7 @@ on:
   pull_request:
     branches: ['**']
   push:
-    branches: ['main', 'v3.x']
+    branches: ['main', 'v3.x', 'v5.x']
     tags: [v*]
 
 permissions: {}
@@ -29,7 +29,7 @@ jobs:
   publish:
     name: Publish Artifacts
     needs: [build]
-    if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/v3.x')
+    if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/v3.x' || github.ref == 'refs/heads/v5.x')
     runs-on: ubuntu-latest
 
     steps:
