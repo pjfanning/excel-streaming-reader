@@ -7,6 +7,7 @@ import com.github.pjfanning.xlsx.impl.XlsxPictureData;
 import fi.iki.elonen.NanoHTTPD;
 import org.apache.commons.io.IOUtils;
 import org.apache.commons.io.output.UnsynchronizedByteArrayOutputStream;
+import org.apache.poi.openxml4j.opc.PackagePart;
 import org.apache.poi.openxml4j.opc.ZipPackage;
 import org.apache.poi.openxml4j.util.ZipInputStreamZipEntrySource;
 import org.apache.poi.ss.usermodel.*;
@@ -27,6 +28,9 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipInputStream;
+import java.util.zip.ZipOutputStream;
 
 import static com.github.pjfanning.xlsx.TestUtils.*;
 import static org.apache.poi.ss.usermodel.CellType.*;
@@ -456,9 +460,64 @@ public class StreamingWorkbookTest {
         assertNotNull("shape has anchor", shape.getAnchor());
       }
       assertEquals(5, pictures.size());
+      for (XSSFPicture picture : pictures) {
+        assertEmbeddedPicture(picture);
+      }
       Sheet sheet1 = workbook.getSheetAt(1);
       sheet1.rowIterator().hasNext();
       assertNull("sheet1 should have no drawing patriarch", sheet1.getDrawingPatriarch());
+    }
+  }
+
+  private static void assertEmbeddedPicture(XSSFPicture picture) throws Exception {
+    XSSFPictureData data = picture.getPictureData();
+    assertNotNull(data);
+    String id = picture.getCTPicture().getBlipFill().getBlip().getEmbed();
+    PackagePart part = picture.getDrawing().getPackagePart();
+    PackagePart drawing = part.getPackage().getPart(part.getPartName());
+    try (InputStream expected = drawing.getRelatedPart(drawing.getRelationship(id)).getInputStream()) {
+      assertArrayEquals(IOUtils.toByteArray(expected), data.getData());
+    }
+  }
+
+  @Test
+  public void testMissingPicturePartKeepsOtherShapes() throws Exception {
+    // Keep the drawing and all its relationships, including the one for the missing image at I2.
+    ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+    try (ZipInputStream in = new ZipInputStream(getInputStream("WithDrawing.xlsx"));
+         ZipOutputStream out = new ZipOutputStream(bytes)) {
+      ZipEntry entry;
+      while ((entry = in.getNextEntry()) != null) {
+        if (!entry.getName().equals("xl/media/image3.png")) {
+          out.putNextEntry(new ZipEntry(entry.getName()));
+          in.transferTo(out);
+          out.closeEntry();
+        }
+      }
+    }
+
+    try (Workbook workbook = StreamingReader.builder().setReadShapes(true)
+            .open(new ByteArrayInputStream(bytes.toByteArray()))) {
+      Set<String> anchors = new HashSet<>();
+      int textBoxes = 0;
+      for (Shape shape : workbook.getSheetAt(0).getDrawingPatriarch()) {
+        if (shape instanceof XSSFPicture picture) {
+          XSSFClientAnchor anchor = picture.getClientAnchor();
+          String cell = new CellAddress(anchor.getRow1(), anchor.getCol1()).formatAsString();
+          assertTrue(anchors.add(cell));
+          if ("I2".equals(cell)) {
+            assertNull(picture.getPictureData());
+          } else {
+            assertEmbeddedPicture(picture);
+          }
+        } else {
+          String text = ((XSSFSimpleShape)shape).getText().replace("\r", "").replace("\n", "");
+          assertEquals("Sheet with various pictures(jpeg, png, wmf, emf and pict)", text);
+          textBoxes++;
+        }
+      }
+      assertEquals(Set.of("A1", "E2", "I2", "A11", "I10"), anchors);
+      assertEquals(1, textBoxes);
     }
   }
 
@@ -502,7 +561,10 @@ public class StreamingWorkbookTest {
       assertEquals(1, picture.getClientAnchor().getCol2());
       assertEquals(0, picture.getClientAnchor().getRow1());
       assertEquals(0, picture.getClientAnchor().getRow2());
-      //assertNotNull(picture.getPictureData());
+      assertNull(picture.getSheet());
+      assertNull(picture.getDrawing().getSheet());
+      assertNotNull(picture.getPictureData());
+      assertArrayEquals(pictureList.get(0).getData(), picture.getPictureData().getData());
     }
   }
 
