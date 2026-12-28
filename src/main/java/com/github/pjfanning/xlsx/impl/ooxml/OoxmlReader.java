@@ -22,6 +22,8 @@ import com.github.pjfanning.xlsx.StreamingReader;
 import com.github.pjfanning.xlsx.exceptions.MissingSheetException;
 import com.github.pjfanning.xlsx.exceptions.OpenException;
 import com.github.pjfanning.xlsx.impl.PoiSharedStringsSupport;
+import com.github.pjfanning.xlsx.impl.XlsxPictureData;
+import org.apache.poi.ooxml.POIXMLDocumentPart;
 import org.apache.poi.ooxml.POIXMLException;
 import org.apache.poi.openxml4j.exceptions.InvalidFormatException;
 import org.apache.poi.openxml4j.exceptions.OpenXML4JException;
@@ -287,7 +289,7 @@ public class OoxmlReader extends XSSFReader {
     final List<XSSFShape> shapes = new LinkedList<>();
     try {
       for (PackagePart drawingsPart : XSSFReader.getSheetDrawingParts(sheetPkg, strictOoxmlChecksNeeded)) {
-        XSSFDrawing drawing = new XSSFDrawing(drawingsPart);
+        XSSFDrawing drawing = readDrawing(drawingsPart);
         shapes.addAll(drawing.getShapes());
       }
     } catch (XmlException | InvalidFormatException | IOException e) {
@@ -295,6 +297,40 @@ public class OoxmlReader extends XSSFReader {
       return null;
     }
     return shapes;
+  }
+
+  private static XSSFDrawing readDrawing(PackagePart part) throws InvalidFormatException, IOException, XmlException {
+    if (!(part instanceof ZipPackagePart zip)) {
+      return new XSSFDrawing(part);
+    }
+    XSSFDrawing drawing = null;
+    Map<PackagePart, PackageRelationship> images = new HashMap<>();
+    for (PackageRelationship rel : part.getRelationshipsByType(XSSFRelation.IMAGES.getRelation())) {
+      if (rel.getTargetMode() != TargetMode.INTERNAL) {
+        continue;
+      }
+      PackagePart image = part.getPackage().getPart(PackagingURIHelper.createPartName(rel.getTargetURI()));
+      if (image == null) {
+        continue;
+      }
+      if (drawing == null) {
+        // POI's addRelation looks up the target before using the supplied ID. Resolve
+        // relative targets on the original ZIP entry without writing to the package.
+        drawing = new XSSFDrawing(new ZipPackagePart(zip.getPackage(), zip.getZipArchive(),
+                zip.getPartName(), zip.getContentType()) {
+          @Override
+          public PackageRelationship findExistingRelation(PackagePart target) {
+            PackageRelationship existing = images.get(target);
+            return existing != null ? existing : super.findExistingRelation(target);
+          }
+        });
+      }
+      // Several IDs can point to the same image. Bind each ID to the same picture data.
+      PackageRelationship previous = images.put(image, rel);
+      POIXMLDocumentPart data = previous == null ? new XlsxPictureData(image) : drawing.getRelationById(previous.getId());
+      drawing.addRelation(rel.getId(), XSSFRelation.IMAGES, data);
+    }
+    return drawing == null ? new XSSFDrawing(part) : drawing;
   }
 
 }
